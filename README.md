@@ -41,7 +41,7 @@ HelloMedia is a self-contained **Agent Skill** package: routing rules live in `S
 - **Skill-first routing** — assume no host vision; agents call HelloMedia for understand + generate
 - **Clipboard capture** — `--from-clipboard` via Pillow / PowerShell / pngpaste / osascript / wl-paste / xclip; doctor probe included
 - **Multi-channel config** — `vision` / `generate` / `video` / `audio` flags, `priority` cascade, optional per-capability keys (`image_*` / `video_*` / `audio_*`)
-- **Image generation** — OpenAI-compatible images & responses, xAI/Sub2API Imagine (`aspect_ratio` + `resolution`), SD WebUI (`api_format: sd-webui`), fal (`api_format: fal`), CLI/env + Codex/Hermes/OpenClaw runtime auth
+- **Image generation** — OpenAI-compatible images & responses, xAI/Sub2API Imagine (`aspect_ratio` + `resolution`), Atlas Cloud async generation (`api_format: atlas`), SD WebUI (`api_format: sd-webui`), fal (`api_format: fal`), CLI/env + Codex/Hermes/OpenClaw runtime auth
 - **Video generation** — xAI Grok Imagine REST (and Sub2API relays): text-to-video, image-to-video (`image_url` on non-official hosts), reference-to-video, edit, extend; async poll + `--recover-url` download-only recovery
 - **Grok Build alignment** — CLI equivalents of host `image_to_video` / `reference_to_video` (see table below)
 - **Audio** — xAI Voice TTS/STT with OpenAI-compatible `/v1/audio/*` fallback (relay must expose the routes)
@@ -55,7 +55,7 @@ HelloMedia is a self-contained **Agent Skill** package: routing rules live in `S
 | Capability | Config | Typical backends |
 |------------|--------|------------------|
 | Vision | `vision: true` + `model` + `api_format` | xAI, OpenAI, Claude, Kimi, MiniMax, Gemini proxy, Ollama, vLLM |
-| Image gen/edit | `generate: true` + `image_model` (or CLI/Codex) | `gpt-image-2`, xAI image, SD WebUI, fal, OpenAI-compatible relays |
+| Image gen/edit | `generate: true` + `image_model` (or CLI/Codex) | `gpt-image-2`, xAI image, Atlas Cloud, SD WebUI, fal, OpenAI-compatible relays |
 | Video gen/edit | `video: true` + `video_model` | **Grok Imagine** (`grok-imagine-video`, `grok-imagine-video-1.5`, …) |
 | Audio TTS/STT | `audio: true` | xAI Voice; OpenAI-compatible speech/transcription |
 
@@ -243,7 +243,7 @@ Template: [`config.example.json`](./config.example.json). Local secrets: `config
 | `video_api_key` / `video_base_url` | Optional video-only credentials |
 | `audio_api_key` / `audio_base_url` | Optional audio-only credentials |
 | `tts_voice` | Default TTS voice |
-| `api_format` | `openai` / `anthropic` / `xai` / `sd-webui` / `fal` |
+| `api_format` | `openai` / `anthropic` / `xai` / `atlas` / `sd-webui` / `fal` |
 | `wire_api` | Prefer `/v1/responses` for images when `responses` |
 | `requires_openai_auth` | Local OpenAI-auth proxy |
 | `vision` / `generate` / `video` / `audio` | Capability switches |
@@ -278,6 +278,7 @@ Template: [`config.example.json`](./config.example.json). Local secrets: `config
 | `OPENAI_API_KEY` / `GPT_API_KEY` | — | Image API key |
 | `OPENAI_BASE_URL` / `GPT_BASE_URL` | — | Image base URL |
 | `OPENAI_IMAGE_MODEL` | — | Image model id |
+| `ATLASCLOUD_API_KEY` / `ATLAS_CLOUD_API_KEY` | — | Atlas Cloud key for `api_format: atlas` channels |
 | `HELLOMEDIA_CLIENT_VERSION` / `HELLOMEDIA_ORIGINATOR` | — | Codex account attribution headers |
 
 ---

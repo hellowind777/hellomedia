@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 
 # Runtime auth discovery (Codex / Hermes / OpenClaw) — first-class skill module
 try:
@@ -114,6 +114,13 @@ ENDPOINT_PATH_SUFFIXES = {
     "images-edits": "/images/edits",
 }
 ALL_ENDPOINT_SUFFIXES = tuple(ENDPOINT_PATH_SUFFIXES.values())
+DEFAULT_ATLAS_IMAGE_MODEL = "google/nano-banana-2-lite/text-to-image-developer"
+ATLAS_POLL_INTERVAL_SECONDS = 3.0
+ATLAS_POLL_MAX_ATTEMPTS = 100
+ATLAS_ASPECT_RATIOS = (
+    "1:1", "3:2", "2:3", "3:4", "4:3", "4:5", "5:4",
+    "9:16", "16:9", "21:9", "4:1", "1:4", "8:1", "1:8",
+)
 
 
 # ============================================================================
@@ -736,6 +743,12 @@ def _post_json(url, payload, headers, timeout):
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
+def _get_json(url, headers, timeout):
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
 def _build_multipart_body(fields, files):
     boundary = f"----generate-{random.randint(100000, 999999)}-{int(time.time() * 1000)}"
     body = bytearray()
@@ -895,6 +908,129 @@ def _size_to_aspect_ratio(size: str | None) -> str | None:
         if d < best_d:
             best, best_d = r, d
     return best
+
+
+def _atlas_api_root(base_url: str) -> str:
+    """Normalize Atlas console/API roots to the media API prefix."""
+    root = (base_url or "https://api.atlascloud.ai").rstrip("/")
+    for suffix in ("/api/v1", "/api", "/v1"):
+        if root.lower().endswith(suffix):
+            root = root[: -len(suffix)]
+            break
+    return f"{root}/api/v1"
+
+
+def _size_to_atlas_aspect_ratio(size: str | None) -> str | None:
+    if not size or size == "auto":
+        return None
+    match = re.match(r"(\d+)x(\d+)", str(size))
+    if not match:
+        return str(size) if str(size) in ATLAS_ASPECT_RATIOS else None
+    width, height = int(match.group(1)), int(match.group(2))
+    if width <= 0 or height <= 0:
+        return None
+    target = width / height
+    return min(
+        ATLAS_ASPECT_RATIOS,
+        key=lambda ratio: abs(
+            (int(ratio.split(":")[0]) / int(ratio.split(":")[1])) - target
+        ),
+    )
+
+
+def _request_via_atlas(base_url, api_key, model, prompt, size, timeout,
+                       verbose, image_refs=None, seed=None):
+    """Submit once to Atlas Cloud, then poll the prediction with bounded GETs."""
+    if image_refs:
+        raise RequestFailure(
+            "Atlas text-to-image channel does not accept reference images",
+            attempts=0,
+        )
+
+    headers = _request_headers(api_key)
+    api_root = _atlas_api_root(base_url)
+    payload = {
+        "model": model,
+        "prompt": prompt,
+        "resolution": "1k",
+    }
+    aspect_ratio = _size_to_atlas_aspect_ratio(size)
+    if aspect_ratio:
+        payload["aspect_ratio"] = aspect_ratio
+    if seed is not None:
+        payload["seed"] = seed
+
+    submit_url = f"{api_root}/model/generateImage"
+    try:
+        submitted = _post_json(submit_url, payload, headers, timeout)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:1000]
+        raise RequestFailure(
+            f"Atlas submit failed HTTP {exc.code}: {detail}",
+            status=exc.code,
+            attempts=1,
+        ) from exc
+    except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
+        raise RequestFailure(f"Atlas submit network error: {exc}", attempts=1) from exc
+    except json.JSONDecodeError as exc:
+        raise RequestFailure(f"Atlas submit returned invalid JSON: {exc}", attempts=1) from exc
+
+    submitted_data = submitted.get("data") if isinstance(submitted, dict) else None
+    prediction_id = (
+        submitted_data.get("id") if isinstance(submitted_data, dict) else None
+    ) or (submitted.get("id") if isinstance(submitted, dict) else None)
+    if not prediction_id:
+        raise RequestFailure("Atlas submit returned no prediction id", attempts=1)
+
+    poll_url = f"{api_root}/model/prediction/{quote(str(prediction_id), safe='')}"
+    deadline = time.monotonic() + max(float(timeout or 120), ATLAS_POLL_INTERVAL_SECONDS)
+    poll_attempts = 0
+    last_status = "starting"
+
+    while poll_attempts < ATLAS_POLL_MAX_ATTEMPTS and time.monotonic() < deadline:
+        poll_attempts += 1
+        try:
+            prediction = _get_json(poll_url, headers, timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in RETRY_STATUS_CODES:
+                detail = exc.read().decode("utf-8", errors="replace")[:1000]
+                raise RequestFailure(
+                    f"Atlas prediction failed HTTP {exc.code}: {detail}",
+                    status=exc.code,
+                    attempts=1,
+                ) from exc
+            _progress(f"Atlas poll transient HTTP {exc.code}", verbose=verbose)
+        except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
+            _progress(f"Atlas poll transient network error: {exc}", verbose=verbose)
+        except json.JSONDecodeError as exc:
+            _progress(f"Atlas poll returned invalid JSON: {exc}", verbose=verbose)
+        else:
+            data = prediction.get("data") if isinstance(prediction, dict) else None
+            data = data if isinstance(data, dict) else prediction
+            last_status = str((data or {}).get("status") or "").lower()
+            if last_status in {"completed", "succeeded", "success"}:
+                source = _extract_image_source((data or {}).get("outputs"))
+                if not source:
+                    raise RequestFailure(
+                        "Atlas prediction completed without image output",
+                        attempts=1,
+                    )
+                return (
+                    _decode_image_bytes(source, timeout, api_key=api_key, base_url=api_root),
+                    1,
+                    poll_attempts,
+                )
+            if last_status in {"failed", "canceled", "cancelled"}:
+                error = (data or {}).get("error") or (data or {}).get("message") or last_status
+                raise RequestFailure(f"Atlas prediction failed: {error}", attempts=1)
+
+        if poll_attempts < ATLAS_POLL_MAX_ATTEMPTS and time.monotonic() < deadline:
+            time.sleep(ATLAS_POLL_INTERVAL_SECONDS)
+
+    raise RequestFailure(
+        f"Atlas prediction timed out after {poll_attempts} GET attempts (last status: {last_status})",
+        attempts=1,
+    )
 
 
 def _request_via_images(base_url, api_key, model, prompt, size, quality, fmt,
@@ -1374,6 +1510,16 @@ def generate_image(base_url, api_key, images_model, responses_model, chat_model,
         trace.append({"endpoint": f"fal:{mode}", "attempts": attempts, "status": "success"})
         return image_bytes, f"fal:{mode}", attempts, trace
 
+    if endpoint_mode == "atlas":
+        image_bytes, attempts, poll_attempts = _request_via_atlas(
+            base_url, api_key, images_model, prompt, size, timeout,
+            verbose, image_refs=image_refs, seed=seed)
+        trace.append({
+            "endpoint": "atlas", "attempts": attempts,
+            "poll_attempts": poll_attempts, "status": "success",
+        })
+        return image_bytes, "atlas", attempts, trace
+
     # ---- Build ordered endpoint list (wire_api / local proxy awareness) ----
     # xAI / Sub2API Imagine: only /v1/images/generations (and edits), not responses/chat.
     if endpoint_mode == "images":
@@ -1478,6 +1624,9 @@ def resolve_channel_params(channel):
     base_url = channel.get("image_base_url") or channel.get("base_url") or ""
     api_key = channel.get("image_api_key") or channel.get("api_key") or ""
     fmt = (channel.get("api_format") or "openai").lower()
+    if fmt == "atlas":
+        base_url = base_url or "https://api.atlascloud.ai"
+        api_key = api_key or os.environ.get("ATLASCLOUD_API_KEY") or os.environ.get("ATLAS_CLOUD_API_KEY") or ""
     raw_image = channel.get("image_model")
     raw_model = channel.get("model")
     # Prefer image_model; for sd-webui/fal allow blank model (path embeds model)
@@ -1487,6 +1636,8 @@ def resolve_channel_params(channel):
         primary = raw_model
     elif fmt in {"sd-webui", "fal"}:
         primary = ""
+    elif fmt == "atlas":
+        primary = DEFAULT_ATLAS_IMAGE_MODEL
     else:
         primary = DEFAULT_IMAGES_MODEL
     return {
@@ -1523,6 +1674,8 @@ def resolve_endpoint_mode(args_mode: str, api_format: str) -> str:
         return "sd-webui"
     if fmt == "fal":
         return "fal"
+    if fmt == "atlas":
+        return "atlas"
     # xAI / Sub2API: force images generations path (not responses/chat cascade)
     if fmt == "xai":
         return "images"
@@ -1584,8 +1737,8 @@ def main():
         help="Number of images to generate (1-10)",
     )
     parser.add_argument("--image", action="append", default=None, help="Reference image path (repeatable)")
-    parser.add_argument("--endpoint-mode", choices=("auto", "images", "responses", "chat", "sd-webui", "fal"), default="auto",
-                        help="Endpoint protocol (auto maps api_format sd-webui/fal; else OpenAI-compatible cascade)")
+    parser.add_argument("--endpoint-mode", choices=("auto", "images", "responses", "chat", "sd-webui", "fal", "atlas"), default="auto",
+                        help="Endpoint protocol (auto maps specialized api_format values; else OpenAI-compatible cascade)")
     parser.add_argument("--responses-mode", choices=("auto", "stream", "json"), default="auto",
                         help="How /v1/responses should be consumed")
     parser.add_argument("--sd-steps", type=int, default=30, help="SD WebUI sampling steps (default: 30)")
@@ -1916,9 +2069,10 @@ def main():
         used_ep_mode = ep_mode
 
         channel_ok = False
-        for attempt in range(retry_count + 1):
+        channel_retry_count = 0 if ep_mode == "atlas" else retry_count
+        for attempt in range(channel_retry_count + 1):
             if attempt > 0:
-                _progress(f"Retry batch {attempt}/{retry_count} on {label}...", verbose=verbose)
+                _progress(f"Retry batch {attempt}/{channel_retry_count} on {label}...", verbose=verbose)
                 time.sleep(2)
             try:
                 results = []

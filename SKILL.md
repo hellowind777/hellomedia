@@ -244,7 +244,8 @@ python scripts/video.py --recover-url "https://.../video.mp4" --output ./output/
 - **vision.py**：按 priority 尝试渠道；429/5xx/超时按 `retry_count` 重试；永久 4xx 切换下一渠道
 - **vision.py 大图压缩（默认开启、偏清晰度）**：可选 Pillow；仅当文件较大且（超长边 **或** 体积极大）时才缩边/重编码；默认最长边 2048、JPEG q=90、小于 256KB 原样发送；`--no-compress` 关闭
 - **generate.py**：
-  - 端点：`responses` / `images` / `images/edits` / `chat` / `sd-webui` / `fal`；`api_format` 可自动映射
+  - 端点：`responses` / `images` / `images/edits` / `chat` / `atlas` / `sd-webui` / `fal`；`api_format` 可自动映射
+  - Atlas Cloud：`api_format: atlas` 使用单次生成 POST + 有界 prediction GET 轮询；密钥可由 `ATLASCLOUD_API_KEY` / `ATLAS_CLOUD_API_KEY` 提供
   - **多渠道级联**：当前 generate 渠道失败后按 `priority` 尝试下一渠道
   - 语义画布比例、自适应超时、cooldown、thinking/seed
   - Codex/Hermes/OpenClaw 凭据发现；`wire_api` 与本地 auth 代理影响端点顺序与请求头
