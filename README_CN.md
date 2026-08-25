@@ -41,7 +41,7 @@ HelloMedia 是独立完整的 **Agent Skill** 包：何时调用写在 `SKILL.md
 - **技能优先路由** — 假设宿主无视觉；理解与生成统一走 HelloMedia
 - **剪贴板抓取** — `--from-clipboard`（Pillow / PowerShell / pngpaste / osascript / wl-paste / xclip）；doctor 可探测
 - **多渠道配置** — `vision` / `generate` / `video` / `audio` 开关、`priority` 级联，可选分能力凭据（`image_*` / `video_*` / `audio_*`）
-- **生图** — OpenAI 兼容 images/responses、xAI/Sub2API Imagine（`aspect_ratio` + `resolution`）、SD WebUI（`api_format: sd-webui`）、fal（`api_format: fal`），以及 CLI/环境变量 + Codex/Hermes/OpenClaw 运行时凭据
+- **生图** — OpenAI 兼容 images/responses、xAI/Sub2API Imagine（`aspect_ratio` + `resolution`）、Atlas Cloud 异步生成（`api_format: atlas`）、SD WebUI（`api_format: sd-webui`）、fal（`api_format: fal`），以及 CLI/环境变量 + Codex/Hermes/OpenClaw 运行时凭据
 - **视频** — xAI Grok Imagine REST（及 Sub2API 中转）：文生、图生（非官方主机默认 `image_url`）、多参考图、编辑、延长；异步轮询 + `--recover-url` 仅下载恢复
 - **对齐 Grok Build** — 提供与宿主 `image_to_video` / `reference_to_video` 等价的 CLI（见下表）
 - **音频** — xAI Voice TTS/STT，可回退 OpenAI 兼容 `/v1/audio/*`（中转需实际暴露路由）
@@ -243,7 +243,7 @@ python scripts/doctor.py --audio-only
 | `video_api_key` / `video_base_url` | 可选视频专用凭据 |
 | `audio_api_key` / `audio_base_url` | 可选语音专用凭据 |
 | `tts_voice` | 默认 TTS 音色 |
-| `api_format` | `openai` / `anthropic` / `xai` / `sd-webui` / `fal` |
+| `api_format` | `openai` / `anthropic` / `xai` / `atlas` / `sd-webui` / `fal` |
 | `wire_api` | 为 `responses` 时生图优先 `/v1/responses` |
 | `requires_openai_auth` | 本地 OpenAI-auth 代理 |
 | `vision` / `generate` / `video` / `audio` | 能力开关 |
@@ -278,6 +278,7 @@ python scripts/doctor.py --audio-only
 | `OPENAI_API_KEY` / `GPT_API_KEY` | — | 生图 API Key |
 | `OPENAI_BASE_URL` / `GPT_BASE_URL` | — | 生图 Base URL |
 | `OPENAI_IMAGE_MODEL` | — | 生图模型 |
+| `ATLASCLOUD_API_KEY` / `ATLAS_CLOUD_API_KEY` | — | `api_format: atlas` 渠道的 Atlas Cloud 密钥 |
 | `HELLOMEDIA_CLIENT_VERSION` / `HELLOMEDIA_ORIGINATOR` | — | Codex 账户流归因头 |
 
 ---

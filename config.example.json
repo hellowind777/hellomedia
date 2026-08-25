@@ -153,6 +153,18 @@
       "priority": 11
     },
     {
+      "name": "Atlas Cloud (Nano Banana 2 Lite)",
+      "base_url": "https://api.atlascloud.ai",
+      "api_key": "",
+      "image_model": "google/nano-banana-2-lite/text-to-image-developer",
+      "api_format": "atlas",
+      "vision": false,
+      "generate": true,
+      "video": false,
+      "audio": false,
+      "priority": 12
+    },
+    {
       "name": "xAI Grok Imagine Video 1.5 (I2V)",
       "base_url": "https://api.x.ai",
       "api_key": "xai-your-key",
@@ -163,7 +175,7 @@
       "generate": false,
       "video": true,
       "audio": false,
-      "priority": 12
+      "priority": 13
     }
   ],
   "defaults": {
